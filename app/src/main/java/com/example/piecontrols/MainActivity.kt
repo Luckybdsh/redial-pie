@@ -46,6 +46,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsNavText: TextView
     private val themeCards = mutableMapOf<String, LinearLayout>()
     private val currentTiles = mutableListOf<TileData>()
+    private var batteryCard: android.view.View? = null
+
 
     private val allActions = mapOf(
         0 to "Home", 1 to "Screenshot", 2 to "Back",
@@ -150,6 +152,8 @@ class MainActivity : AppCompatActivity() {
         val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         home.addView(createTopBar())
         home.addView(createTopControlPanel())
+        batteryCard = createBatteryOptimizationCard()
+        home.addView(batteryCard)
         home.addView(createHeroCard())
         home.addView(section("YOUR CONTROLS", "FLOWSPACE"))
         home.addView(createQuickActions())
@@ -157,6 +161,9 @@ class MainActivity : AppCompatActivity() {
         home.addView(createThemeStylePanel())
         home.addView(section("CUSTOM APP SHORTCUT", "Tap to change"))
         home.addView(createAppSelectPanel())
+        home.addView(section("BEHAVIOR & EXCLUSIONS"))
+        home.addView(createAutoHideLandscapeCard())
+        home.addView(createAppBlacklistCard())
         home.addView(section("EDGE BAR SETTINGS"))
         home.addView(createSlidersPanel())
         home.addView(section("RADIAL ACTION ORDER", "Long press to move"))
@@ -190,6 +197,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::statusDot.isInitialized) refreshPermissionStates()
+        refreshBatteryCard()
     }
 
     private fun showTutorialIfNeeded(root: android.widget.FrameLayout) {
@@ -443,6 +451,124 @@ class MainActivity : AppCompatActivity() {
         card.scaleX = 0.92f
         card.scaleY = 0.92f
         card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(250).start()
+    }
+
+        private fun refreshBatteryCard() {
+        val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        val isIgnoring = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            pm.isIgnoringBatteryOptimizations(packageName)
+        } else {
+            true
+        }
+        batteryCard?.visibility = if (isIgnoring) android.view.View.GONE else android.view.View.VISIBLE
+    }
+
+    private fun createBatteryOptimizationCard(): android.view.View = card().apply {
+        val title = text("Battery Optimization", 16f, Coral.text, true)
+        val subtitle = text(
+            "Allow unrestricted background use so Pie Controls doesn't stop working.",
+            13f,
+            Coral.muted
+        ).apply {
+            setPadding(0, dp(4), 0, dp(12))
+        }
+
+        val allowBtn = android.widget.Button(this@MainActivity).apply {
+            text = "Allow Background Running"
+            isAllCaps = false
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#7C4DFF"))
+                cornerRadius = dp(12).toFloat()
+            }
+            setOnClickListener {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    try {
+                        val intent = android.content.Intent(
+                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } catch (e: Exception) {
+                        startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                }
+            }
+        }
+
+        addView(title)
+        addView(subtitle)
+        addView(allowBtn)
+    }
+
+    private fun createAutoHideLandscapeCard(): android.view.View = card().apply {
+        val row = android.widget.LinearLayout(this@MainActivity).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+
+        val textCol = android.widget.LinearLayout(this@MainActivity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                0,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        }
+        textCol.addView(text("Auto-hide in Landscape", 15f, Coral.text, true))
+        textCol.addView(text("Disable edge trigger in full-screen games & videos", 12f, Coral.muted))
+
+        val toggle = android.widget.Switch(this@MainActivity).apply {
+            isChecked = prefs.getBoolean("PREF_HIDE_LANDSCAPE", false)
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("PREF_HIDE_LANDSCAPE", isChecked).apply()
+            }
+        }
+
+        row.addView(textCol)
+        row.addView(toggle)
+        addView(row)
+    }
+
+    private fun createAppBlacklistCard(): android.view.View = card().apply {
+        val savedSet = prefs.getStringSet("PREF_BLACKLIST_APPS", emptySet()) ?: emptySet()
+
+        val title = text("App Blacklist (Exclusions)", 15f, Coral.text, true)
+        val countText = text("${savedSet.size} apps excluded — Tap to choose", 12f, Coral.muted).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+
+        addView(title)
+        addView(countText)
+
+        setOnClickListener {
+            val pm = packageManager
+            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN, null).apply {
+                addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            }
+            val apps = pm.queryIntentActivities(intent, 0)
+                .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+                .distinctBy { it.second }
+                .sortedBy { it.first.lowercase() }
+
+            val appNames = apps.map { it.first }.toTypedArray()
+            val appPackages = apps.map { it.second }
+            val currentExcluded = (prefs.getStringSet("PREF_BLACKLIST_APPS", emptySet()) ?: emptySet()).toMutableSet()
+            val checkedItems = BooleanArray(apps.size) { i -> currentExcluded.contains(appPackages[i]) }
+
+            android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("Exclude Apps")
+                .setMultiChoiceItems(appNames, checkedItems) { _, which, isChecked ->
+                    val pkg = appPackages[which]
+                    if (isChecked) currentExcluded.add(pkg) else currentExcluded.remove(pkg)
+                }
+                .setPositiveButton("Save") { _, _ ->
+                    prefs.edit().putStringSet("PREF_BLACKLIST_APPS", HashSet(currentExcluded)).apply()
+                    countText.text = "${currentExcluded.size} apps excluded — Tap to choose"
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
     }
 
 
