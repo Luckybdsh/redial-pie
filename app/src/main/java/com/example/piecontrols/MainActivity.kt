@@ -131,10 +131,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val tutorialPrefs = getSharedPreferences("pie_prefs", Context.MODE_PRIVATE)
-if (!tutorialPrefs.getBoolean("tutorial_done", false)) {
-    startActivity(Intent(this, TutorialActivity::class.java))
-}
+        
 
 
         prefs = getSharedPreferences("PiePrefs", Context.MODE_PRIVATE)
@@ -188,6 +185,12 @@ if (!tutorialPrefs.getBoolean("tutorial_done", false)) {
 
         setContentView(root)
         loadTiles()
+        window.decorView.post {
+            val tutorialPrefs = getSharedPreferences("pie_prefs", Context.MODE_PRIVATE)
+            if (!tutorialPrefs.getBoolean("tutorial_done", false)) {
+                startActivity(Intent(this, TutorialActivity::class.java))
+            }
+        }
     }
 
     override fun onResume() {
