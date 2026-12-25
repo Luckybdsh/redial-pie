@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
 
 
         prefs = getSharedPreferences("PiePrefs", Context.MODE_PRIVATE)
-        Coral.isDark = prefs.getBoolean("PREF_DARK_THEME", false)
+        Coral.isDark = prefs.getBoolean("PREF_DARK_THEME", true)
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(color(Coral.background))
