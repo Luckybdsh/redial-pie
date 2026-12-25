@@ -5,7 +5,7 @@ A premium, highly customizable edge-bar navigation assistant for Android. Pie Co
 Built natively in Kotlin using `WindowManager` and `AccessibilityService` APIs, it delivers a smooth, zero-latency navigation experience designed for one-handed use on large displays.
 
 <div align="center">
-  <a href="https://github.com/Luckybdsh/radial-pie-controls/releases/download/V1.0/app-debug.apk">
+  <a href="https://github.com/Luckybdsh/redial-pie/releases/download/V1.0/app-debug.apk">
     <img src="app/assets/download-button.svg" alt="Download" width="200"/>
   </a>
 </div>
