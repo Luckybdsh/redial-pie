@@ -131,6 +131,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("pie_prefs", Context.MODE_PRIVATE)
+if (!prefs.getBoolean("tutorial_done", false)) {
+    startActivity(Intent(this, TutorialActivity::class.java))
+}
+
         prefs = getSharedPreferences("PiePrefs", Context.MODE_PRIVATE)
         Coral.isDark = prefs.getBoolean("PREF_DARK_THEME", false)
 
