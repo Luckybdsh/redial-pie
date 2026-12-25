@@ -329,6 +329,236 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 dotsContainer.addView(dot)
+    private fun showTutorialIfNeeded(root: android.widget.FrameLayout) {
+        val tutorialPrefs = getSharedPreferences("pie_prefs", android.content.Context.MODE_PRIVATE)
+        if (tutorialPrefs.getBoolean("tutorial_done", false)) return
+
+        val titles = listOf(
+            "Welcome to Pie Controls",
+            "Grant Permissions",
+            "Customize Your Style"
+        )
+        val emojis = listOf("🥧", "🔐", "🎨")
+        val descriptions = listOf(
+            "Navigate your phone faster with a sleek, customizable pie menu right from the edge of your screen.",
+            "Enable the Accessibility Service and Draw Over Other Apps permission on the main screen to use it anywhere.",
+            "Pick from Glass, Neon, or Solid themes, adjust trigger size, and swipe inward from the edge anytime."
+        )
+
+        var currentStep = 0
+
+        // Dimmed fullscreen backdrop
+        val overlay = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.parseColor("#CC000000"))
+            setPadding(48, 48, 48, 48)
+            isClickable = true
+            isFocusable = true
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // Floating rounded card
+        val card = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(56, 48, 56, 56)
+            elevation = 24f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#1C1C22"))
+                cornerRadius = 64f
+                setStroke(2, android.graphics.Color.parseColor("#2E2E38"))
+            }
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER
+            )
+        }
+
+        // Top row: Step badge + Skip button
+        val topRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val stepBadge = android.widget.TextView(this).apply {
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#BB86FC"))
+            setPadding(28, 12, 28, 12)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#26BB86FC"))
+                cornerRadius = 50f
+            }
+        }
+
+        val spacer = android.view.View(this).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, 1, 1f)
+        }
+
+        val skipButton = android.widget.TextView(this).apply {
+            text = "Skip"
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#9E9EA8"))
+            setPadding(24, 16, 8, 16)
+            setOnClickListener {
+                tutorialPrefs.edit().putBoolean("tutorial_done", true).apply()
+                root.removeView(overlay)
+            }
+        }
+
+        topRow.addView(stepBadge)
+        topRow.addView(spacer)
+        topRow.addView(skipButton)
+        card.addView(topRow)
+
+        // Animated content container
+        val contentBox = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(0, 56, 0, 48)
+        }
+
+        // Circular icon badge
+        val emojiView = android.widget.TextView(this).apply {
+            textSize = 48f
+            gravity = android.view.Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(android.graphics.Color.parseColor("#262630"))
+                setStroke(3, android.graphics.Color.parseColor("#3D3D4D"))
+            }
+            layoutParams = android.widget.LinearLayout.LayoutParams(220, 220).apply {
+                bottomMargin = 48
+            }
+        }
+
+        val titleView = android.widget.TextView(this).apply {
+            textSize = 23f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 0, 0, 20)
+        }
+
+        val descView = android.widget.TextView(this).apply {
+            textSize = 15f
+            setTextColor(android.graphics.Color.parseColor("#B8B8C4"))
+            gravity = android.view.Gravity.CENTER
+            setLineSpacing(10f, 1f)
+            setPadding(16, 0, 16, 0)
+        }
+
+        contentBox.addView(emojiView)
+        contentBox.addView(titleView)
+        contentBox.addView(descView)
+        card.addView(contentBox)
+
+        // Pill-style progress dots
+        val dotsContainer = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 0, 0, 48)
+        }
+        card.addView(dotsContainer)
+
+        // Bottom row: Back + Next/Get Started buttons
+        val buttonRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val backButton = android.widget.Button(this).apply {
+            text = "Back"
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.parseColor("#CCCCCC"))
+            isAllCaps = false
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#282832"))
+                cornerRadius = 36f
+            }
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                0,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                marginEnd = 20
+            }
+        }
+
+        val nextButton = android.widget.Button(this).apply {
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+            isAllCaps = false
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#7C4DFF"))
+                cornerRadius = 36f
+            }
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                0,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.6f
+            )
+        }
+
+        buttonRow.addView(backButton)
+        buttonRow.addView(nextButton)
+        card.addView(buttonRow)
+        overlay.addView(card)
+
+        fun updateUI(animate: Boolean = true) {
+            if (animate) {
+                contentBox.alpha = 0f
+                contentBox.translationY = 24f
+                contentBox.animate().alpha(1f).translationY(0f).setDuration(220).start()
+            }
+
+            stepBadge.text = "STEP ${currentStep + 1} OF ${titles.size}"
+            emojiView.text = emojis[currentStep]
+            titleView.text = titles[currentStep]
+            descView.text = descriptions[currentStep]
+
+            nextButton.text = if (currentStep == titles.lastIndex) "Get Started" else "Next"
+            skipButton.visibility = if (currentStep == titles.lastIndex) android.view.View.INVISIBLE else android.view.View.VISIBLE
+            backButton.visibility = if (currentStep == 0) android.view.View.GONE else android.view.View.VISIBLE
+
+            dotsContainer.removeAllViews()
+            for (i in titles.indices) {
+                val isActive = i == currentStep
+                val dot = android.view.View(this).apply {
+                    val width = if (isActive) 56 else 18
+                    layoutParams = android.widget.LinearLayout.LayoutParams(width, 18).apply {
+                        setMargins(8, 0, 8, 0)
+                    }
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 18f
+                        setColor(
+                            if (isActive) android.graphics.Color.parseColor("#BB86FC")
+                            else android.graphics.Color.parseColor("#3A3A46")
+                        )
+                    }
+                }
+                dotsContainer.addView(dot)
+            }
+        }
+
+        backButton.setOnClickListener {
+            if (currentStep > 0) {
+                currentStep--
+                updateUI()
             }
         }
 
@@ -342,8 +572,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        updateUI()
+        updateUI(animate = false)
         root.addView(overlay)
+
+        // Card pop-in animation on first open
+        card.alpha = 0f
+        card.scaleX = 0.92f
+        card.scaleY = 0.92f
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(250).start()
     }
 
 
