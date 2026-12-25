@@ -175,8 +175,6 @@ class MainActivity : AppCompatActivity() {
         settings.addView(createTopTitle("Settings & backup", "Your layout stays on this device."))
         settings.addView(section("DATA MANAGEMENT", "Export or import"))
         settings.addView(createBackupRestorePanel())
-        settings.addView(section("ACCOUNT & BILLING"))
-        settings.addView(createSubscriptionPanel())
         settings.addView(section("DEVELOPER", "Creator profile"))
         settings.addView(createDeveloperProfileCard())
         settingsScroll.addView(settings)
