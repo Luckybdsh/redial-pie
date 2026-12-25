@@ -185,18 +185,167 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(root)
         loadTiles()
-        window.decorView.post {
-            val tutorialPrefs = getSharedPreferences("pie_prefs", Context.MODE_PRIVATE)
-            if (!tutorialPrefs.getBoolean("tutorial_done", false)) {
-                startActivity(Intent(this, TutorialActivity::class.java))
-            }
-        }
+        showTutorialIfNeeded(root)
     }
+
 
     override fun onResume() {
         super.onResume()
         if (::statusDot.isInitialized) refreshPermissionStates()
     }
+
+        private fun showTutorialIfNeeded(root: android.widget.FrameLayout) {
+        val tutorialPrefs = getSharedPreferences("pie_prefs", android.content.Context.MODE_PRIVATE)
+        if (tutorialPrefs.getBoolean("tutorial_done", false)) return
+
+        val titles = listOf(
+            "Welcome to Pie Controls",
+            "Grant Permissions",
+            "Customize Your Style"
+        )
+        val emojis = listOf("🥧", "🔐", "🎨")
+        val descriptions = listOf(
+            "Navigate your phone faster with a sleek, customizable pie menu right from the edge of your screen.",
+            "Enable the Accessibility Service and Draw Over Other Apps permission on the main screen to use it anywhere.",
+            "Pick from Glass, Neon, or Solid themes, adjust trigger size, and swipe inward from the edge anytime."
+        )
+
+        var currentStep = 0
+
+        val overlay = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(android.graphics.Color.parseColor("#121212"))
+            setPadding(64, 96, 64, 64)
+            isClickable = true
+            isFocusable = true
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val skipButton = android.widget.Button(this).apply {
+            text = "Skip"
+            setTextColor(android.graphics.Color.parseColor("#AAAAAA"))
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            textSize = 15f
+            setOnClickListener {
+                tutorialPrefs.edit().putBoolean("tutorial_done", true).apply()
+                root.removeView(overlay)
+            }
+        }
+        overlay.addView(
+            skipButton,
+            android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { gravity = android.view.Gravity.END }
+        )
+
+        val contentLayout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+        }
+
+        val emojiView = android.widget.TextView(this).apply {
+            textSize = 72f
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 0, 0, 48)
+        }
+
+        val titleView = android.widget.TextView(this).apply {
+            textSize = 26f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 0, 0, 24)
+        }
+
+        val descView = android.widget.TextView(this).apply {
+            textSize = 16f
+            setTextColor(android.graphics.Color.parseColor("#CCCCCC"))
+            gravity = android.view.Gravity.CENTER
+            setLineSpacing(10f, 1f)
+        }
+
+        contentLayout.addView(emojiView)
+        contentLayout.addView(titleView)
+        contentLayout.addView(descView)
+        overlay.addView(
+            contentLayout,
+            android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        val dotsContainer = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 32, 0, 48)
+        }
+        overlay.addView(dotsContainer)
+
+        val nextButton = android.widget.Button(this).apply {
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.parseColor("#6200EE"))
+                cornerRadius = 32f
+            }
+            setPadding(48, 32, 48, 32)
+        }
+        overlay.addView(
+            nextButton,
+            android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        fun updateUI() {
+            emojiView.text = emojis[currentStep]
+            titleView.text = titles[currentStep]
+            descView.text = descriptions[currentStep]
+            nextButton.text = if (currentStep == titles.lastIndex) "Get Started" else "Next"
+            skipButton.visibility = if (currentStep == titles.lastIndex) android.view.View.INVISIBLE else android.view.View.VISIBLE
+
+            dotsContainer.removeAllViews()
+            for (i in titles.indices) {
+                val dot = android.view.View(this).apply {
+                    val size = if (i == currentStep) 24 else 16
+                    layoutParams = android.widget.LinearLayout.LayoutParams(size, size).apply {
+                        setMargins(12, 0, 12, 0)
+                    }
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(
+                            if (i == currentStep) android.graphics.Color.parseColor("#BB86FC")
+                            else android.graphics.Color.parseColor("#444444")
+                        )
+                    }
+                }
+                dotsContainer.addView(dot)
+            }
+        }
+
+        nextButton.setOnClickListener {
+            if (currentStep < titles.lastIndex) {
+                currentStep++
+                updateUI()
+            } else {
+                tutorialPrefs.edit().putBoolean("tutorial_done", true).apply()
+                root.removeView(overlay)
+            }
+        }
+
+        updateUI()
+        root.addView(overlay)
+    }
+
 
     private fun createTopTitle(title: String, subtitle: String): View =
         LinearLayout(this).apply {
