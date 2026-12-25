@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -23,6 +24,7 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
     private lateinit var edgeHandle: View
     private lateinit var prefs: SharedPreferences
     private var pieOverlay: PieMenuView? = null
+    private var currentPackageName: String = ""
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -33,14 +35,10 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
     }
 
     private fun setupEdgeHandle() {
-        val isEnabled = prefs.getBoolean("PREF_SERVICE_ENABLED", true)
-        
         edgeHandle = View(this).apply {
-            visibility = if (isEnabled) View.VISIBLE else View.GONE
-            
             // Applies the exact opacity percentage instantly
-            alpha = prefs.getInt("PREF_BAR_ALPHA", 100) / 100f 
-            
+            alpha = prefs.getInt("PREF_BAR_ALPHA", 100) / 100f
+
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#40FFFFFF"))
                 cornerRadii = floatArrayOf(45f, 45f, 0f, 0f, 0f, 0f, 45f, 45f)
@@ -50,6 +48,8 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
         val params = getEdgeParams()
 
         edgeHandle.setOnTouchListener { _, event ->
+            if (shouldHidePie()) return@setOnTouchListener false
+
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     showPieOverlay(event.rawX, event.rawY)
@@ -70,12 +70,34 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
         }
 
         windowManager.addView(edgeHandle, params)
+        updateEdgeVisibility()
+    }
+
+    private fun shouldHidePie(): Boolean {
+        val isEnabled = prefs.getBoolean("PREF_SERVICE_ENABLED", true)
+        if (!isEnabled) return true
+
+        val hideInLandscape = prefs.getBoolean("PREF_HIDE_LANDSCAPE", false)
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (hideInLandscape && isLandscape) return true
+
+        val blacklist = prefs.getStringSet("PREF_BLACKLIST_APPS", emptySet()) ?: emptySet()
+        if (currentPackageName.isNotEmpty() && blacklist.contains(currentPackageName)) return true
+
+        return false
+    }
+
+    private fun updateEdgeVisibility() {
+        if (!::edgeHandle.isInitialized) return
+        val hide = shouldHidePie()
+        edgeHandle.visibility = if (hide) View.GONE else View.VISIBLE
+        if (hide) hidePieOverlay()
     }
 
     private fun getEdgeParams(): WindowManager.LayoutParams {
         val barHeight = prefs.getInt("PREF_BAR_HEIGHT", 750)
         val barPos = prefs.getInt("PREF_BAR_POS", 0)
-        
+
         // Dynamically reads the Width value
         val barWidth = prefs.getInt("PREF_BAR_WIDTH", 55)
 
@@ -98,21 +120,22 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
                 windowManager.updateViewLayout(edgeHandle, getEdgeParams())
             }
         }
-        
+
         // Instantly fades the bar if Opacity is changed
         if (key == "PREF_BAR_ALPHA") {
-             if (::edgeHandle.isInitialized) {
-                 edgeHandle.alpha = prefs.getInt("PREF_BAR_ALPHA", 100) / 100f
-             }
-        }
-        
-        if (key == "PREF_SERVICE_ENABLED") {
             if (::edgeHandle.isInitialized) {
-                val isEnabled = prefs.getBoolean("PREF_SERVICE_ENABLED", true)
-                edgeHandle.visibility = if (isEnabled) View.VISIBLE else View.GONE
-                if (!isEnabled) hidePieOverlay()
+                edgeHandle.alpha = prefs.getInt("PREF_BAR_ALPHA", 100) / 100f
             }
         }
+
+        if (key == "PREF_SERVICE_ENABLED" || key == "PREF_HIDE_LANDSCAPE" || key == "PREF_BLACKLIST_APPS") {
+            updateEdgeVisibility()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateEdgeVisibility()
     }
 
     private fun showPieOverlay(x: Float, y: Float) {
@@ -154,7 +177,7 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
                 try {
                     val customPkg = prefs.getString("PREF_CUSTOM_APP_PKG", "com.google.android.youtube") ?: "com.google.android.youtube"
                     val intent = packageManager.getLaunchIntentForPackage(customPkg)
-                    
+
                     if (intent != null) {
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         startActivity(intent)
@@ -166,8 +189,18 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrEmpty() && pkg != packageName) {
+                currentPackageName = pkg
+                updateEdgeVisibility()
+            }
+        }
+    }
+
     override fun onInterrupt() {}
+
     override fun onDestroy() {
         super.onDestroy()
         prefs.unregisterOnSharedPreferenceChangeListener(this)
