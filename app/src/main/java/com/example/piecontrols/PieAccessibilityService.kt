@@ -189,15 +189,25 @@ class PieAccessibilityService : AccessibilityService(), SharedPreferences.OnShar
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString()
-            if (!pkg.isNullOrEmpty() && pkg != packageName) {
-                currentPackageName = pkg
+        override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            // Prefer the actual foreground app window, fallback to event package
+            val activePkg = rootInActiveWindow?.packageName?.toString()
+                ?: event.packageName?.toString()
+
+            if (!activePkg.isNullOrEmpty() &&
+                activePkg != packageName &&
+                activePkg != "com.android.systemui"
+            ) {
+                currentPackageName = activePkg
                 updateEdgeVisibility()
             }
         }
     }
+
 
     override fun onInterrupt() {}
 
