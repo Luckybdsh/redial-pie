@@ -793,16 +793,41 @@ class MainActivity : AppCompatActivity() {
         addView(text("Tap to manage access", 11f, Coral.muted))
     }
 
+        private fun isAccessibilityEnabled(): Boolean {
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val fullName = "$packageName/${PieAccessibilityService::class.java.name}"
+        val shortName = "$packageName/.${PieAccessibilityService::class.java.simpleName}"
+        return enabledServices.split(":").any {
+            it.equals(fullName, ignoreCase = true) || it.equals(shortName, ignoreCase = true)
+        }
+    }
+
     private fun refreshPermissionStates() {
         if (!::statusDot.isInitialized) return
-        val granted = Settings.canDrawOverlays(this)
-        statusDot.background = rounded(if (granted) Coral.success else Coral.error, radius = 20f)
-        statusText.text = if (granted) "OVERLAY PERMISSION GRANTED" else "OVERLAY PERMISSION NEEDED"
-        statusText.setTextColor(color(if (granted) Coral.success else Coral.error))
+        val overlayGranted = Settings.canDrawOverlays(this)
+        val accessibilityGranted = isAccessibilityEnabled()
+        val allGranted = overlayGranted && accessibilityGranted
+
+        statusDot.background = rounded(if (allGranted) Coral.success else Coral.error, radius = 20f)
+        statusText.text = when {
+            allGranted -> "ALL PERMISSIONS GRANTED"
+            !overlayGranted && !accessibilityGranted -> "PERMISSIONS NEEDED"
+            !overlayGranted -> "OVERLAY PERMISSION NEEDED"
+            else -> "ACCESSIBILITY PERMISSION NEEDED"
+        }
+        statusText.setTextColor(color(if (allGranted) Coral.success else Coral.error))
+
         overlayCard.background = rounded(
-            if (granted) "#24382B" else Coral.surfaceHigh, Coral.outline, 16f
+            if (overlayGranted) "#24382B" else Coral.surfaceHigh, Coral.outline, 16f
+        )
+        accessibilityCard.background = rounded(
+            if (accessibilityGranted) "#24382B" else Coral.surfaceHigh, Coral.outline, 16f
         )
     }
+
 
     private fun createThemeStylePanel(): View {
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
