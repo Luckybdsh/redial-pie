@@ -10,7 +10,7 @@
     <application
         android:icon="@drawable/ic_app_logo"
         android:roundIcon="@drawable/ic_app_logo"
-        :allowBackup="true"
+        android:allowBackup="true"
         android:label="Pie Controls"
         android:supportsRtl="true"
         android:theme="@style/Theme.PieControls">
