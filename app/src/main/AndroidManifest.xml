@@ -8,8 +8,8 @@
 
 
     <application
-        android:icon="@drawable/ic_app_logoo"
-        android:roundIcon="@drawable/ic_app_logoo"
+        android:icon="@drawable/ic_app_logo"
+        android:roundIcon="@drawable/ic_app_logo"
         :allowBackup="true"
         android:icon="@android:drawable/sym_def_app_icon"
         android:roundIcon="@android:drawable/sandroidym_def_app_icon"
