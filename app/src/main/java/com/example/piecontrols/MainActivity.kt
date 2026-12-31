@@ -6,19 +6,35 @@ import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.DragEvent
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
-import android.widget.*
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
@@ -44,10 +60,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var homeNavText: TextView
     private lateinit var settingsNavIcon: TextView
     private lateinit var settingsNavText: TextView
+    private lateinit var heroStatusChip: TextView
     private val themeCards = mutableMapOf<String, LinearLayout>()
     private val currentTiles = mutableListOf<TileData>()
-    private var batteryCard: android.view.View? = null
-
+    private var batteryCard: View? = null
 
     private val allActions = mapOf(
         0 to "Home", 1 to "Screenshot", 2 to "Back",
@@ -56,70 +72,204 @@ class MainActivity : AppCompatActivity() {
 
     private data class TileData(val id: Int, val name: String)
 
-    // Flowspace Coral palette — dynamically switches between Light and Dark M3 Expressive tones.
-    private object Coral {
-        var isDark = false
-
-        val background get() = if (isDark) "#160F12" else "#FFFAFA"
-        val surface get() = if (isDark) "#24191D" else "#FFEDF1"
-        val surfaceHigh get() = if (isDark) "#35252B" else "#E4BDC8"
-        val selected get() = if (isDark) "#6E4353" else "#926878"
-        val primary get() = if (isDark) "#FF85A6" else "#B24465"
-        val onPrimary get() = if (isDark) "#2D0815" else "#FFFFFF"
-        val text get() = if (isDark) "#FCE8ED" else "#140707"
-        val muted get() = if (isDark) "#BFA3AB" else "#4A3239"
-        val outline get() = if (isDark) "#4F3941" else "#D9C2C7"
-        val success get() = if (isDark) "#66BB88" else "#4BB68B"
-        val error get() = if (isDark) "#F2B8B5" else "#D32F2F"
+    // Neubrutalism Design System Palette
+    private object Neo {
+        const val BACKGROUND = "#FFF8E7"   // Warm cream canvas
+        const val PAPER = "#F4F4F0"        // Subtle off-white secondary surface
+        const val SURFACE = "#FFFFFF"      // Default card surface
+        const val INK = "#111111"          // Thick border / hard shadow / primary text
+        const val MUTED = "#333333"        // High-contrast secondary text
+        const val YELLOW = "#FFD84D"       // Hero card / active tab / highlight
+        const val PINK = "#FF6B9D"         // Primary action accent
+        const val GREEN = "#4ADE80"        // Success / granted status
+        const val BLUE = "#60A5FA"         // Secondary active accent
+        const val PURPLE = "#A78BFA"       // Soft brutalist purple
+        const val ERROR = "#FF5A5F"        // Crisp brutalist alert red
     }
 
     private fun toggleTheme() {
-        val newDarkState = !Coral.isDark
-        Coral.isDark = newDarkState
-        prefs.edit().putBoolean("PREF_DARK_THEME", newDarkState).apply()
-        recreate()
+        val next = !prefs.getBoolean("PREF_DARK_THEME", false)
+        prefs.edit().putBoolean("PREF_DARK_THEME", next).apply()
+        Toast.makeText(
+            this,
+            "Flowspace uses the high-contrast Neubrutalism palette",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun color(value: String) = Color.parseColor(value)
 
-    private fun rounded(fill: String, stroke: String? = null, radius: Float = 24f) =
-        GradientDrawable().apply {
-            setColor(color(fill))
-            if (stroke != null) setStroke(dp(1), color(stroke))
-            cornerRadius = dp(radius).toFloat()
-        }
-
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private fun dp(value: Float) = (value * resources.displayMetrics.density)
+    private fun dpF(value: Float) = value * resources.displayMetrics.density
 
-    private fun text(
-        value: String, size: Float, tint: String = Coral.text, bold: Boolean = false
-    ) = TextView(this).apply {
-        text = value
-        textSize = size
-        setTextColor(color(tint))
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        setLineSpacing(dp(2).toFloat(), 1.05f)
+    private fun flatBox(
+        fill: String,
+        stroke: String = Neo.INK,
+        strokeDp: Float = 2.5f,
+        radiusDp: Float = 10f
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        setColor(color(fill))
+        setStroke(dpF(strokeDp).toInt(), color(stroke))
+        cornerRadius = dpF(radiusDp)
     }
 
-    private fun card(padding: Int = 20): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
-            background = rounded(Coral.surface, Coral.outline, 20f)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
+    /** Crisp solid offset shadow (no blur) using LayerDrawable. */
+    private fun neoBox(
+        fill: String,
+        shadowDp: Int = 4,
+        strokeDp: Float = 2.5f,
+        radiusDp: Float = 10f,
+        stroke: String = Neo.INK
+    ): LayerDrawable {
+        val offset = dp(shadowDp)
+        val shadow = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color(Neo.INK))
+            cornerRadius = dpF(radiusDp)
         }
+        val face = flatBox(fill, stroke, strokeDp, radiusDp)
+        return LayerDrawable(arrayOf(shadow, face)).apply {
+            setLayerInset(0, offset, offset, 0, 0)
+            setLayerInset(1, 0, 0, offset, offset)
+        }
+    }
+
+    /** Clicky press animation: translates down-right into its hard shadow. */
+    private fun View.attachNeoPress(shiftDp: Float = 3f) {
+        val shift = dpF(shiftDp)
+        setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().translationX(shift).translationY(shift).setDuration(60).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().translationX(0f).translationY(0f).setDuration(80).start()
+                }
+            }
+            false // Keep click/long-click listeners working
+        }
+    }
+
+    private fun text(
+        value: String,
+        size: Float,
+        tint: String = Neo.INK,
+        bold: Boolean = false,
+        allCaps: Boolean = false,
+        letterSpace: Float = 0f,
+        tabular: Boolean = false
+    ) = TextView(this).apply {
+        text = if (allCaps) value.uppercase() else value
+        textSize = size
+        setTextColor(color(tint))
+        typeface = Typeface.create(
+            "sans-serif",
+            if (bold) Typeface.BOLD else Typeface.NORMAL
+        )
+        if (letterSpace != 0f) letterSpacing = letterSpace
+        if (tabular) fontFeatureSettings = "tnum"
+        setLineSpacing(dpF(2f), 1.05f)
+    }
+
+    private fun card(
+        padding: Int = 16,
+        fill: String = Neo.SURFACE,
+        shadowDp: Int = 4,
+        radiusDp: Float = 10f
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(padding), dp(padding), dp(padding) + dp(shadowDp), dp(padding) + dp(shadowDp))
+        background = neoBox(fill, shadowDp = shadowDp, radiusDp = radiusDp)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(14) }
+    }
 
     private fun section(title: String, subtitle: String = ""): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(18), dp(2), dp(12))
-            addView(text(title, 13f, Coral.muted, true), LinearLayout.LayoutParams(0, -2, 1f))
-            if (subtitle.isNotBlank()) addView(text(subtitle, 11f, Coral.primary))
+            setPadding(dp(2), dp(14), dp(2), dp(10))
+            addView(
+                text(title, 12f, Neo.INK, bold = true, allCaps = true, letterSpace = 0.08f),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            if (subtitle.isNotBlank()) {
+                addView(
+                    text(subtitle, 10f, Neo.INK, bold = true, allCaps = true, letterSpace = 0.05f).apply {
+                        background = flatBox(Neo.YELLOW, strokeDp = 1.5f, radiusDp = 6f)
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                    }
+                )
+            }
         }
+
+    private fun neoButton(
+        label: String,
+        fill: String = Neo.PINK,
+        textColor: String = Neo.INK,
+        action: () -> Unit
+    ) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 14f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setTextColor(color(textColor))
+        background = neoBox(fill, shadowDp = 3, strokeDp = 2.5f, radiusDp = 10f)
+        minHeight = dp(52)
+        stateListAnimator = null
+        setPadding(dp(16), dp(12), dp(16) + dp(3), dp(12) + dp(3))
+        attachNeoPress(3f)
+        setOnClickListener { action() }
+    }
+
+    private fun neoSwitchTrack(activeColor: String): Drawable {
+        val checked = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color(activeColor))
+            setStroke(dpF(2.5f).toInt(), color(Neo.INK))
+            cornerRadius = dpF(16f)
+            setSize(dp(54), dp(30))
+        }
+        val unchecked = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color(Neo.PAPER))
+            setStroke(dpF(2.5f).toInt(), color(Neo.INK))
+            cornerRadius = dpF(16f)
+            setSize(dp(54), dp(30))
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_checked), checked)
+            addState(intArrayOf(), unchecked)
+        }
+    }
+
+    private fun neoSwitchThumb(): Drawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color(Neo.INK))
+        setSize(dp(22), dp(22))
+    }
+
+    private fun applyNeoSeekBarStyle(seekBar: SeekBar, fillColor: String = Neo.YELLOW) {
+        val bgTrack = flatBox(Neo.SURFACE, Neo.INK, strokeDp = 2f, radiusDp = 6f)
+        val progressFill = ClipDrawable(
+            flatBox(fillColor, Neo.INK, strokeDp = 2f, radiusDp = 6f),
+            Gravity.START,
+            ClipDrawable.HORIZONTAL
+        )
+        seekBar.progressDrawable = LayerDrawable(arrayOf(bgTrack, progressFill)).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
+        seekBar.thumb = flatBox(Neo.PINK, Neo.INK, strokeDp = 2.5f, radiusDp = 4f).apply {
+            setSize(dp(22), dp(22))
+        }
+        seekBar.thumbOffset = dp(4)
+        seekBar.splitTrack = false
+        seekBar.setPadding(dp(8), dp(12), dp(8), dp(12))
+    }
 
     private val backupLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -133,21 +283,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
-
 
         prefs = getSharedPreferences("PiePrefs", Context.MODE_PRIVATE)
-        Coral.isDark = prefs.getBoolean("PREF_DARK_THEME", true)
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(color(Coral.background))
+            setBackgroundColor(color(Neo.BACKGROUND))
             fitsSystemWindows = true
         }
 
         homeScroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(16), dp(20), dp(16), dp(110))
+            setPadding(dp(16), dp(16), dp(16), dp(112))
         }
         val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         home.addView(createTopBar())
@@ -176,7 +323,7 @@ class MainActivity : AppCompatActivity() {
         settingsScroll = ScrollView(this).apply {
             visibility = View.GONE
             clipToPadding = false
-            setPadding(dp(16), dp(24), dp(16), dp(110))
+            setPadding(dp(16), dp(16), dp(16), dp(112))
         }
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         settings.addView(createTopTitle("Settings & backup", "Your layout stays on this device."))
@@ -186,6 +333,7 @@ class MainActivity : AppCompatActivity() {
         settings.addView(createDeveloperProfileCard())
         settingsScroll.addView(settings)
         root.addView(settingsScroll)
+
         root.addView(createBottomNavBar())
 
         setContentView(root)
@@ -193,92 +341,85 @@ class MainActivity : AppCompatActivity() {
         showTutorialIfNeeded(root)
     }
 
-
     override fun onResume() {
         super.onResume()
         if (::statusDot.isInitialized) refreshPermissionStates()
         refreshBatteryCard()
+        if (::heroStatusChip.isInitialized) updateHeroStatusChip()
     }
 
-    private fun showTutorialIfNeeded(root: android.widget.FrameLayout) {
-        val tutorialPrefs = getSharedPreferences("pie_prefs", android.content.Context.MODE_PRIVATE)
+    private fun updateHeroStatusChip() {
+        val enabled = prefs.getBoolean("PREF_SERVICE_ENABLED", true)
+        heroStatusChip.text = if (enabled) "ACTIVE" else "PAUSED"
+        heroStatusChip.background = flatBox(
+            if (enabled) Neo.GREEN else Neo.PAPER,
+            strokeDp = 2f,
+            radiusDp = 6f
+        )
+    }
+
+    private fun showTutorialIfNeeded(root: FrameLayout) {
+        val tutorialPrefs = getSharedPreferences("pie_prefs", Context.MODE_PRIVATE)
         if (tutorialPrefs.getBoolean("tutorial_done", false)) return
 
         val titles = listOf(
-            "Welcome to Pie Controls",
+            "Welcome to Flowspace",
             "Grant Permissions",
             "Customize Your Style"
         )
-        val emojis = listOf("🥧", "🔐", "🎨")
+        val emojis = listOf("◉", "⚿", "◈")
         val descriptions = listOf(
-            "Navigate your phone faster with a sleek, customizable pie menu right from the edge of your screen.",
-            "Enable the Accessibility Service and Draw Over Other Apps permission on the main screen to use it anywhere.",
-            "Pick from Glass, Neon, or Solid themes, adjust trigger size, and swipe inward from the edge anytime."
+            "Navigate your phone faster with a bold, customizable pie menu right from the edge of your screen.",
+            "Enable the Accessibility Service and Screen Overlay permission on the main screen to use it anywhere.",
+            "Pick from Simple, Neon, or Glass styles, adjust trigger size, and swipe inward from the edge anytime."
         )
 
         var currentStep = 0
 
-        // Dimmed fullscreen backdrop
-        val overlay = android.widget.FrameLayout(this).apply {
-            setBackgroundColor(android.graphics.Color.parseColor("#CC000000"))
-            setPadding(48, 48, 48, 48)
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#CC111111"))
+            setPadding(dp(20), dp(20), dp(20), dp(20))
             isClickable = true
             isFocusable = true
-            layoutParams = android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
 
-        // Floating rounded card
-        val card = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER_HORIZONTAL
-            setPadding(56, 48, 56, 56)
-            elevation = 24f
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.parseColor("#1C1C22"))
-                cornerRadius = 64f
-                setStroke(2, android.graphics.Color.parseColor("#2E2E38"))
-            }
-            layoutParams = android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER
+        val tutorialCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(20), dp(20) + dp(5), dp(20) + dp(5))
+            background = neoBox(Neo.BACKGROUND, shadowDp = 5, strokeDp = 3f, radiusDp = 12f)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
             )
         }
 
-        // Top row: Step badge + Skip button
-        val topRow = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        val stepBadge = android.widget.TextView(this).apply {
-            textSize = 12f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.parseColor("#BB86FC"))
-            setPadding(28, 12, 28, 12)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.parseColor("#26BB86FC"))
-                cornerRadius = 50f
-            }
+        val stepBadge = text("", 11f, Neo.INK, bold = true, allCaps = true, letterSpace = 0.06f).apply {
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = flatBox(Neo.YELLOW, strokeDp = 2f, radiusDp = 6f)
         }
 
-        val spacer = android.view.View(this).apply {
-            layoutParams = android.widget.LinearLayout.LayoutParams(0, 1, 1f)
+        val spacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
 
-        val skipButton = android.widget.TextView(this).apply {
-            text = "Skip"
-            textSize = 14f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.parseColor("#9E9EA8"))
-            setPadding(24, 16, 8, 16)
+        val skipButton = text("SKIP", 12f, Neo.INK, bold = true, letterSpace = 0.06f).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = flatBox(Neo.SURFACE, strokeDp = 2f, radiusDp = 6f)
             setOnClickListener {
                 tutorialPrefs.edit().putBoolean("tutorial_done", true).apply()
                 root.removeView(overlay)
@@ -288,139 +429,99 @@ class MainActivity : AppCompatActivity() {
         topRow.addView(stepBadge)
         topRow.addView(spacer)
         topRow.addView(skipButton)
-        card.addView(topRow)
+        tutorialCard.addView(topRow)
 
-        // Animated content container
-        val contentBox = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER_HORIZONTAL
-            setPadding(0, 56, 0, 48)
+        val contentBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(24), 0, dp(20))
         }
 
-        // Circular icon badge
-        val emojiView = android.widget.TextView(this).apply {
-            textSize = 48f
-            gravity = android.view.Gravity.CENTER
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(android.graphics.Color.parseColor("#262630"))
-                setStroke(3, android.graphics.Color.parseColor("#3D3D4D"))
-            }
-            layoutParams = android.widget.LinearLayout.LayoutParams(220, 220).apply {
-                bottomMargin = 48
+        val emojiView = TextView(this).apply {
+            textSize = 36f
+            setTextColor(color(Neo.INK))
+            gravity = Gravity.CENTER
+            background = neoBox(Neo.PINK, shadowDp = 3, strokeDp = 2.5f, radiusDp = 12f)
+            setPadding(0, 0, dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply {
+                bottomMargin = dp(18)
             }
         }
 
-        val titleView = android.widget.TextView(this).apply {
-            textSize = 23f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.WHITE)
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, 20)
+        val titleView = text("", 22f, Neo.INK, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(8))
         }
 
-        val descView = android.widget.TextView(this).apply {
-            textSize = 15f
-            setTextColor(android.graphics.Color.parseColor("#B8B8C4"))
-            gravity = android.view.Gravity.CENTER
-            setLineSpacing(10f, 1f)
-            setPadding(16, 0, 16, 0)
+        val descView = text("", 14f, Neo.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), 0, dp(6), 0)
         }
 
         contentBox.addView(emojiView)
         contentBox.addView(titleView)
         contentBox.addView(descView)
-        card.addView(contentBox)
+        tutorialCard.addView(contentBox)
 
-        // Pill-style progress dots
-        val dotsContainer = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, 0, 0, 48)
+        val dotsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(20))
         }
-        card.addView(dotsContainer)
+        tutorialCard.addView(dotsContainer)
 
-        // Bottom row: Back + Next/Get Started buttons
-        val buttonRow = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        val backButton = android.widget.Button(this).apply {
-            text = "Back"
-            textSize = 15f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.parseColor("#CCCCCC"))
-            isAllCaps = false
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.parseColor("#282832"))
-                cornerRadius = 36f
-            }
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                0,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-            ).apply {
-                marginEnd = 20
+        val backButton = neoButton("Back", fill = Neo.SURFACE) { }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(10)
             }
         }
 
-        val nextButton = android.widget.Button(this).apply {
-            textSize = 15f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(android.graphics.Color.WHITE)
-            isAllCaps = false
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.parseColor("#7C4DFF"))
-                cornerRadius = 36f
-            }
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                0,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                1.6f
-            )
+        val nextButton = neoButton("Next", fill = Neo.YELLOW) { }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f)
         }
 
         buttonRow.addView(backButton)
         buttonRow.addView(nextButton)
-        card.addView(buttonRow)
-        overlay.addView(card)
+        tutorialCard.addView(buttonRow)
+        overlay.addView(tutorialCard)
 
         fun updateUI(animate: Boolean = true) {
             if (animate) {
                 contentBox.alpha = 0f
-                contentBox.translationY = 24f
-                contentBox.animate().alpha(1f).translationY(0f).setDuration(220).start()
+                contentBox.translationY = dpF(8f)
+                contentBox.animate().alpha(1f).translationY(0f).setDuration(180).start()
             }
-
             stepBadge.text = "STEP ${currentStep + 1} OF ${titles.size}"
             emojiView.text = emojis[currentStep]
             titleView.text = titles[currentStep]
             descView.text = descriptions[currentStep]
 
             nextButton.text = if (currentStep == titles.lastIndex) "Get Started" else "Next"
-            skipButton.visibility = if (currentStep == titles.lastIndex) android.view.View.INVISIBLE else android.view.View.VISIBLE
-            backButton.visibility = if (currentStep == 0) android.view.View.GONE else android.view.View.VISIBLE
+            skipButton.visibility = if (currentStep == titles.lastIndex) View.INVISIBLE else View.VISIBLE
+            backButton.visibility = if (currentStep == 0) View.GONE else View.VISIBLE
 
             dotsContainer.removeAllViews()
             for (i in titles.indices) {
                 val isActive = i == currentStep
-                val dot = android.view.View(this).apply {
-                    val width = if (isActive) 56 else 18
-                    layoutParams = android.widget.LinearLayout.LayoutParams(width, 18).apply {
-                        setMargins(8, 0, 8, 0)
+                val dot = View(this).apply {
+                    val width = if (isActive) dp(26) else dp(10)
+                    layoutParams = LinearLayout.LayoutParams(width, dp(10)).apply {
+                        setMargins(dp(4), 0, dp(4), 0)
                     }
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = 18f
-                        setColor(
-                            if (isActive) android.graphics.Color.parseColor("#BB86FC")
-                            else android.graphics.Color.parseColor("#3A3A46")
-                        )
-                    }
+                    background = flatBox(
+                        if (isActive) Neo.INK else Neo.SURFACE,
+                        strokeDp = 1.5f,
+                        radiusDp = 4f
+                    )
                 }
                 dotsContainer.addView(dot)
             }
@@ -446,80 +547,72 @@ class MainActivity : AppCompatActivity() {
         updateUI(animate = false)
         root.addView(overlay)
 
-        // Card pop-in animation on first open
-        card.alpha = 0f
-        card.scaleX = 0.92f
-        card.scaleY = 0.92f
-        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(250).start()
+        tutorialCard.alpha = 0f
+        tutorialCard.scaleX = 0.94f
+        tutorialCard.scaleY = 0.94f
+        tutorialCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).start()
     }
 
-        private fun refreshBatteryCard() {
-        val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-        val isIgnoring = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+    private fun refreshBatteryCard() {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val isIgnoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             pm.isIgnoringBatteryOptimizations(packageName)
         } else {
             true
         }
-        batteryCard?.visibility = if (isIgnoring) android.view.View.GONE else android.view.View.VISIBLE
+        batteryCard?.visibility = if (isIgnoring) View.GONE else View.VISIBLE
     }
 
-    private fun createBatteryOptimizationCard(): android.view.View = card().apply {
-        val title = text("Battery Optimization", 16f, Coral.text, true)
-        val subtitle = text(
-            "Allow unrestricted background use so Pie Controls doesn't stop working.",
-            13f,
-            Coral.muted
-        ).apply {
-            setPadding(0, dp(4), 0, dp(12))
-        }
-
-        val allowBtn = android.widget.Button(this@MainActivity).apply {
-            text = "Allow Background Running"
-            isAllCaps = false
-            setTextColor(android.graphics.Color.WHITE)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(android.graphics.Color.parseColor("#7C4DFF"))
-                cornerRadius = dp(12).toFloat()
-            }
-            setOnClickListener {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                    try {
-                        val intent = android.content.Intent(
-                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            android.net.Uri.parse("package:$packageName")
-                        )
-                        startActivity(intent)
-                    } catch (e: Exception) {
-                        startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    }
+    private fun createBatteryOptimizationCard(): View = card(fill = Neo.PURPLE).apply {
+        addView(text("Battery Optimization", 16f, Neo.INK, bold = true))
+        addView(
+            text(
+                "Allow unrestricted background use so Pie Controls doesn't stop working.",
+                13f,
+                Neo.INK
+            ).apply { setPadding(0, dp(4), 0, dp(12)) }
+        )
+        val allowBtn = neoButton("Allow Background Running", fill = Neo.YELLOW) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                try {
+                    val intent = Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
             }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
-
-        addView(title)
-        addView(subtitle)
         addView(allowBtn)
     }
 
-    private fun createAutoHideLandscapeCard(): android.view.View = card().apply {
-        val row = android.widget.LinearLayout(this@MainActivity).apply {
-            orientation = android.widget.LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
+    private fun createAutoHideLandscapeCard(): View = card().apply {
+        val row = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
 
-        val textCol = android.widget.LinearLayout(this@MainActivity).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            layoutParams = android.widget.LinearLayout.LayoutParams(
-                0,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                1f
-            )
+        val textCol = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12)
+            }
         }
-        textCol.addView(text("Auto-hide in Landscape", 15f, Coral.text, true))
-        textCol.addView(text("Disable edge trigger in full-screen games & videos", 12f, Coral.muted))
+        textCol.addView(text("Auto-hide in Landscape", 15f, Neo.INK, bold = true))
+        textCol.addView(text("Disable edge trigger in full-screen games & videos", 12f, Neo.MUTED))
 
-        val toggle = android.widget.Switch(this@MainActivity).apply {
+        val toggle = Switch(this@MainActivity).apply {
             isChecked = prefs.getBoolean("PREF_HIDE_LANDSCAPE", false)
+            trackDrawable = neoSwitchTrack(Neo.GREEN)
+            thumbDrawable = neoSwitchThumb()
+            splitTrack = false
             setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean("PREF_HIDE_LANDSCAPE", isChecked).apply()
             }
@@ -530,21 +623,40 @@ class MainActivity : AppCompatActivity() {
         addView(row)
     }
 
-    private fun createAppBlacklistCard(): android.view.View = card().apply {
+    private fun createAppBlacklistCard(): View = card().apply {
         val savedSet = prefs.getStringSet("PREF_BLACKLIST_APPS", emptySet()) ?: emptySet()
+        isClickable = true
+        attachNeoPress(3f)
 
-        val title = text("App Blacklist (Exclusions)", 15f, Coral.text, true)
-        val countText = text("${savedSet.size} apps excluded — Tap to choose", 12f, Coral.muted).apply {
-            setPadding(0, dp(4), 0, 0)
+        val row = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        val textCol = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val title = text("App Blacklist (Exclusions)", 15f, Neo.INK, bold = true)
+        val countText = text("${savedSet.size} apps excluded — Tap to choose", 12f, Neo.MUTED).apply {
+            setPadding(0, dp(3), 0, 0)
+        }
+        textCol.addView(title)
+        textCol.addView(countText)
 
-        addView(title)
-        addView(countText)
+        val badge = text("${savedSet.size}", 13f, Neo.INK, bold = true, tabular = true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(34)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = flatBox(Neo.YELLOW, strokeDp = 2f, radiusDp = 8f)
+        }
+        row.addView(textCol)
+        row.addView(badge)
+        addView(row)
 
         setOnClickListener {
             val pm = packageManager
-            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN, null).apply {
-                addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            val intent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
             }
             val apps = pm.queryIntentActivities(intent, 0)
                 .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
@@ -556,7 +668,7 @@ class MainActivity : AppCompatActivity() {
             val currentExcluded = (prefs.getStringSet("PREF_BLACKLIST_APPS", emptySet()) ?: emptySet()).toMutableSet()
             val checkedItems = BooleanArray(apps.size) { i -> currentExcluded.contains(appPackages[i]) }
 
-            android.app.AlertDialog.Builder(this@MainActivity)
+            AlertDialog.Builder(this@MainActivity)
                 .setTitle("Exclude Apps")
                 .setMultiChoiceItems(appNames, checkedItems) { _, which, isChecked ->
                     val pkg = appPackages[which]
@@ -565,118 +677,150 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("Save") { _, _ ->
                     prefs.edit().putStringSet("PREF_BLACKLIST_APPS", HashSet(currentExcluded)).apply()
                     countText.text = "${currentExcluded.size} apps excluded — Tap to choose"
+                    badge.text = "${currentExcluded.size}"
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
         }
     }
 
-
     private fun createTopTitle(title: String, subtitle: String): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(18))
-            addView(text(title, 27f, Coral.text, true))
-            addView(text(subtitle, 14f, Coral.muted))
+            setPadding(dp(2), dp(6), dp(2), dp(14))
+            addView(text(title, 28f, Neo.INK, bold = true, letterSpace = -0.02f))
+            addView(text(subtitle, 14f, Neo.MUTED).apply { setPadding(0, dp(4), 0, 0) })
         }
 
     private fun createTopBar(): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(6), dp(4), dp(18))
+            setPadding(dp(2), dp(4), dp(2), dp(16))
+
             val mark = TextView(this@MainActivity).apply {
                 text = "◉"
-                textSize = 27f
-                setTextColor(color("#FED9E4"))
+                textSize = 26f
+                setTextColor(color(Neo.INK))
                 gravity = Gravity.CENTER
-                background = rounded(Coral.selected, radius = 16f)
-                layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
+                setPadding(0, 0, dp(3), dp(3))
+                background = neoBox(Neo.YELLOW, shadowDp = 3, strokeDp = 2.5f, radiusDp = 10f)
+                layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
                     marginEnd = dp(12)
                 }
             }
             addView(mark)
+
             val titleBox = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(text("Flowspace", 25f, Coral.text, true))
-                addView(text("Your personal action hub", 12f, Coral.muted))
+                addView(text("Flowspace", 25f, Neo.INK, bold = true, letterSpace = -0.02f))
+                addView(text("Your personal action hub", 12f, Neo.MUTED))
             }
-            addView(titleBox, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(titleBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
             val settingsButton = TextView(this@MainActivity).apply {
                 text = "⚙"
-                textSize = 24f
+                textSize = 22f
                 gravity = Gravity.CENTER
-                setTextColor(color(Coral.text))
-                background = rounded(Coral.surfaceHigh, radius = 24f)
-                contentDescription = "Switch theme"
+                setTextColor(color(Neo.INK))
+                setPadding(0, 0, dp(3), dp(3))
+                background = neoBox(Neo.SURFACE, shadowDp = 3, strokeDp = 2.5f, radiusDp = 10f)
+                contentDescription = "Theme info"
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                isClickable = true
+                attachNeoPress(2.5f)
                 setOnClickListener { toggleTheme() }
             }
             addView(settingsButton)
         }
 
     private fun createHeroCard(): View =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(22))
-            background = rounded(Coral.selected, radius = 28f)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
-            addView(text("TACTILE MOMENTUM", 11f, "#FED9E4", true))
-            addView(text("Your controls,\nin your flow.", 29f, "#FED9E4", true).apply {
-                setPadding(0, dp(10), 0, dp(8))
+        card(padding = 18, fill = Neo.YELLOW, shadowDp = 4, radiusDp = 12f).apply {
+            addView(
+                text("TACTILE MOMENTUM", 11f, Neo.INK, bold = true, allCaps = true, letterSpace = 0.1f)
+            )
+            addView(
+                text("Your controls,\nin your flow.", 28f, Neo.INK, bold = true, letterSpace = -0.02f).apply {
+                    setPadding(0, dp(8), 0, dp(8))
+                }
+            )
+            addView(
+                text(
+                    "Manage your edge bar, choose a visual style, and arrange the actions you use most.",
+                    14f, Neo.INK
+                )
+            )
+
+            // Crisp black divider
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(color(Neo.INK))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(2)
+                ).apply { topMargin = dp(16); bottomMargin = dp(12) }
             })
-            addView(text(
-                "Manage your edge bar, choose a visual style, and arrange the actions you use most.",
-                14f, "#FED9E4"
-            ))
-            val progressRow = LinearLayout(this@MainActivity).apply {
+
+            val footerRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(18), 0, 0)
-                addView(text("RADIAL HUB", 12f, "#FED9E4", true),
-                    LinearLayout.LayoutParams(0, -2, 1f))
-                addView(text(
-                    if (prefs.getBoolean("PREF_SERVICE_ENABLED", true)) "READY TO CONFIGURE" else "PAUSED",
-                    10f, "#FED9E4", true
-                ))
+
+                addView(
+                    text("RADIAL HUB", 11f, Neo.INK, bold = true, letterSpace = 0.06f).apply {
+                        background = flatBox(Neo.SURFACE, strokeDp = 2f, radiusDp = 6f)
+                        setPadding(dp(10), dp(5), dp(10), dp(5))
+                    }
+                )
+                addView(View(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                })
+                heroStatusChip = text("", 11f, Neo.INK, bold = true, letterSpace = 0.06f).apply {
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                }
+                updateHeroStatusChip()
+                addView(heroStatusChip)
             }
-            addView(progressRow)
+            addView(footerRow)
         }
 
     private fun createQuickActions(): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val rows = listOf(
-                Triple("◉", "Edge bar & permissions", "Toggle the service and manage access"),
-                Triple("◈", "Visual style", "Simple, Neon or Glass appearance"),
-                Triple("☷", "Action order", "Long-press a tile to move it")
+                arrayOf("◉", "Edge bar & permissions", "Toggle the service and manage access", Neo.PINK),
+                arrayOf("◈", "Visual style", "Simple, Neon or Glass appearance", Neo.BLUE),
+                arrayOf("☷", "Action order", "Long-press a tile to move it", Neo.PURPLE)
             )
-            rows.forEach { (icon, title, desc) ->
+            rows.forEach { (icon, title, desc, badgeColor) ->
                 val row = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(14), dp(14), dp(14), dp(14))
-                    background = rounded(Coral.surface, Coral.outline, 18f)
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                        bottomMargin = dp(8)
-                    }
+                    setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3))
+                    background = neoBox(Neo.SURFACE, shadowDp = 3, radiusDp = 10f)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(10) }
+
                     val iconView = TextView(this@MainActivity).apply {
                         text = icon
-                        textSize = 22f
+                        textSize = 20f
                         gravity = Gravity.CENTER
-                        setTextColor(color(Coral.onPrimary))
-                        background = rounded(Coral.primary, radius = 14f)
-                        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                        setTextColor(color(Neo.INK))
+                        background = flatBox(badgeColor, strokeDp = 2f, radiusDp = 8f)
+                        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
                             marginEnd = dp(12)
                         }
                     }
                     addView(iconView)
+
                     val labels = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
-                        addView(text(title, 15f, Coral.text, true))
-                        addView(text(desc, 12f, Coral.muted))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        addView(text(title, 15f, Neo.INK, bold = true))
+                        addView(text(desc, 12f, Neo.MUTED))
                     }
                     addView(labels)
+                    addView(text("›", 22f, Neo.INK, bold = true).apply {
+                        setPadding(dp(6), 0, dp(2), 0)
+                    })
                 }
                 addView(row)
             }
@@ -684,12 +828,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun createBottomNavBar(): View =
         FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
-                .apply { setMargins(dp(16), 0, dp(16), dp(16)) }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ).apply { setMargins(dp(16), 0, dp(16), dp(14)) }
+
             val bar = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = rounded(Coral.surfaceHigh, Coral.outline, 28f)
+                setPadding(dp(8), dp(8), dp(8) + dp(4), dp(8) + dp(4))
+                background = neoBox(Neo.SURFACE, shadowDp = 4, strokeDp = 2.5f, radiusDp = 12f)
             }
             homeNavTab = createNavTab("⌂", "Hub", true) { switchTab(true) }
             homeNavIcon = homeNavTab.getChildAt(0) as TextView
@@ -704,15 +852,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun createNavTab(icon: String, title: String, active: Boolean, action: () -> Unit) =
         LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(9), dp(10), dp(9))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            background = if (active) rounded(Coral.selected, radius = 22f) else null
-            val iconView = text(icon, 21f, if (active) Coral.primary else Coral.muted, true)
-            iconView.gravity = Gravity.CENTER
-            val titleView = text(title, 11f, if (active) Coral.primary else Coral.muted, true)
-            titleView.gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(4), 0, dp(4), 0)
+            }
+            background = if (active) flatBox(Neo.YELLOW, strokeDp = 2f, radiusDp = 8f) else null
+            val iconView = text(icon, 18f, Neo.INK, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, dp(6), 0)
+            }
+            val titleView = text(title, 13f, Neo.INK, bold = true).apply {
+                gravity = Gravity.CENTER
+            }
             addView(iconView)
             addView(titleView)
             isClickable = true
@@ -722,61 +875,80 @@ class MainActivity : AppCompatActivity() {
     private fun switchTab(isHome: Boolean) {
         homeScroll.visibility = if (isHome) View.VISIBLE else View.GONE
         settingsScroll.visibility = if (isHome) View.GONE else View.VISIBLE
-        homeNavTab.background = if (isHome) rounded(Coral.selected, radius = 22f) else null
-        settingsNavTab.background = if (!isHome) rounded(Coral.selected, radius = 22f) else null
-        homeNavIcon.setTextColor(color(if (isHome) Coral.primary else Coral.muted))
-        homeNavText.setTextColor(color(if (isHome) Coral.primary else Coral.muted))
-        settingsNavIcon.setTextColor(color(if (!isHome) Coral.primary else Coral.muted))
-        settingsNavText.setTextColor(color(if (!isHome) Coral.primary else Coral.muted))
+        homeNavTab.background = if (isHome) flatBox(Neo.YELLOW, strokeDp = 2f, radiusDp = 8f) else null
+        settingsNavTab.background = if (!isHome) flatBox(Neo.YELLOW, strokeDp = 2f, radiusDp = 8f) else null
+        homeNavIcon.setTextColor(color(Neo.INK))
+        homeNavText.setTextColor(color(Neo.INK))
+        settingsNavIcon.setTextColor(color(Neo.INK))
+        settingsNavText.setTextColor(color(Neo.INK))
     }
 
     private fun createTopControlPanel(): View {
-        val panel = card(20)
+        val panel = card(16)
         val switchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(text("Radial controls", 18f, Coral.text, true))
-            addView(text("Quick toggle edge bar on or off", 12f, Coral.muted))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            addView(text("Radial controls", 18f, Neo.INK, bold = true))
+            addView(text("Quick toggle edge bar on or off", 12f, Neo.MUTED))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12)
+            }
         }
         val masterSwitch = SwitchCompat(this).apply {
             isChecked = prefs.getBoolean("PREF_SERVICE_ENABLED", true)
+            trackDrawable = neoSwitchTrack(Neo.GREEN)
+            thumbDrawable = neoSwitchThumb()
+            splitTrack = false
             setOnCheckedChangeListener { _, checked ->
                 prefs.edit().putBoolean("PREF_SERVICE_ENABLED", checked).apply()
-                Toast.makeText(this@MainActivity,
+                if (::heroStatusChip.isInitialized) updateHeroStatusChip()
+                Toast.makeText(
+                    this@MainActivity,
                     if (checked) "Controls enabled in preferences" else "Controls paused in preferences",
-                    Toast.LENGTH_SHORT).show()
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
         switchRow.addView(titleLayout)
         switchRow.addView(masterSwitch)
         panel.addView(switchRow)
+
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(18), 0, dp(12))
+            setPadding(0, dp(14), 0, dp(12))
         }
         statusDot = View(this).apply {
-            background = rounded(Coral.error, radius = 20f)
-            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) }
+            background = flatBox(Neo.ERROR, strokeDp = 1.5f, radiusDp = 10f)
+            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(8) }
         }
-        statusText = text("CHECKING PERMISSIONS", 11f, Coral.error, true)
+        statusText = text("CHECKING PERMISSIONS", 11f, Neo.INK, bold = true, letterSpace = 0.06f)
         statusRow.addView(statusDot)
         statusRow.addView(statusText)
         panel.addView(statusRow)
-        val permissionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val permissionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
         overlayCard = permissionBox("Screen overlay").apply {
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+            attachNeoPress(2.5f)
             setOnClickListener {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")))
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                )
             }
         }
         accessibilityCard = permissionBox("Accessibility").apply {
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(6)
+            }
+            attachNeoPress(2.5f)
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         permissionRow.addView(overlayCard)
@@ -787,13 +959,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun permissionBox(title: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(16), dp(14), dp(16))
-        background = rounded(Coral.surfaceHigh, Coral.outline, 16f)
-        addView(text(title, 13f, Coral.primary, true))
-        addView(text("Tap to manage access", 11f, Coral.muted))
+        setPadding(dp(12), dp(12), dp(12) + dp(3), dp(12) + dp(3))
+        background = neoBox(Neo.PAPER, shadowDp = 3, radiusDp = 8f)
+        isClickable = true
+        addView(text(title, 13f, Neo.INK, bold = true))
+        addView(text("Tap to manage", 11f, Neo.MUTED).apply { setPadding(0, dp(2), 0, 0) })
     }
 
-        private fun isAccessibilityEnabled(): Boolean {
+    private fun isAccessibilityEnabled(): Boolean {
         val enabledServices = Settings.Secure.getString(
             contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
@@ -811,85 +984,104 @@ class MainActivity : AppCompatActivity() {
         val accessibilityGranted = isAccessibilityEnabled()
         val allGranted = overlayGranted && accessibilityGranted
 
-        statusDot.background = rounded(if (allGranted) Coral.success else Coral.error, radius = 20f)
+        statusDot.background = flatBox(
+            if (allGranted) Neo.GREEN else Neo.ERROR,
+            strokeDp = 1.5f,
+            radiusDp = 10f
+        )
         statusText.text = when {
             allGranted -> "ALL PERMISSIONS GRANTED"
             !overlayGranted && !accessibilityGranted -> "PERMISSIONS NEEDED"
             !overlayGranted -> "OVERLAY PERMISSION NEEDED"
             else -> "ACCESSIBILITY PERMISSION NEEDED"
         }
-        statusText.setTextColor(color(if (allGranted) Coral.success else Coral.error))
+        statusText.setTextColor(color(Neo.INK))
 
-        overlayCard.background = rounded(
-            if (overlayGranted) "#24382B" else Coral.surfaceHigh, Coral.outline, 16f
+        overlayCard.background = neoBox(
+            if (overlayGranted) Neo.GREEN else Neo.PAPER,
+            shadowDp = 3,
+            radiusDp = 8f
         )
-        accessibilityCard.background = rounded(
-            if (accessibilityGranted) "#24382B" else Coral.surfaceHigh, Coral.outline, 16f
+        accessibilityCard.background = neoBox(
+            if (accessibilityGranted) Neo.GREEN else Neo.PAPER,
+            shadowDp = 3,
+            radiusDp = 8f
         )
     }
 
-
     private fun createThemeStylePanel(): View {
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
         val styles = listOf(
             Triple("Simple", "Flat colors", "Simple"),
             Triple("Neon", "Glowing hover", "Neon"),
-            Triple("Glass", "Frosted & blurry", "Glass")
+            Triple("Glass", "Frosted blur", "Glass")
         )
         val selected = prefs.getString("PREF_VISUAL_STYLE", "Neon") ?: "Neon"
-        styles.forEach { style ->
+        styles.forEachIndexed { i, style ->
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(18), dp(18), dp(18))
-                layoutParams = LinearLayout.LayoutParams(dp(180), -2).apply {
-                    marginEnd = dp(10); bottomMargin = dp(10)
+                setPadding(dp(12), dp(14), dp(12) + dp(3), dp(14) + dp(3))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = if (i == 0) 0 else dp(4)
+                    marginEnd = if (i == styles.lastIndex) 0 else dp(4)
                 }
-                addView(text(style.first, 16f, Coral.text, true))
-                addView(text(style.second, 12f, Coral.muted))
+                isClickable = true
+                attachNeoPress(2.5f)
+                addView(text(style.first, 14f, Neo.INK, bold = true))
+                addView(text(style.second, 11f, Neo.MUTED).apply { setPadding(0, dp(2), 0, 0) })
                 setOnClickListener {
                     prefs.edit().putString("PREF_VISUAL_STYLE", style.third).apply()
                     updateThemeSelectionUI(style.third)
-                    Toast.makeText(this@MainActivity, "${style.first} style selected",
-                        Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "${style.first} style selected",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
             themeCards[style.third] = item
             row.addView(item)
         }
-        scroll.addView(row)
         updateThemeSelectionUI(selected)
-        return scroll
+        return row
     }
 
     private fun updateThemeSelectionUI(selectedTheme: String) {
+        val accentMap = mapOf(
+            "Simple" to Neo.YELLOW,
+            "Neon" to Neo.PINK,
+            "Glass" to Neo.BLUE
+        )
         themeCards.forEach { (name, item) ->
-            item.background = rounded(
-                if (name == selectedTheme) Coral.selected else Coral.surface,
-                if (name == selectedTheme) Coral.primary else Coral.outline, 20f
+            val isSelected = name == selectedTheme
+            item.background = neoBox(
+                fill = if (isSelected) (accentMap[name] ?: Neo.YELLOW) else Neo.SURFACE,
+                shadowDp = if (isSelected) 3 else 3,
+                strokeDp = if (isSelected) 3f else 2.5f,
+                radiusDp = 10f
             )
         }
     }
 
-    private fun createAppSelectPanel(): View {
-        val panel = card()
+    private fun createAppSelectPanel(): View = card().apply {
+        isClickable = true
         selectedAppLabel = text(
             "Selected app: ${prefs.getString("PREF_CUSTOM_APP_NAME", "YouTube")}",
-            15f, Coral.text, true
-        )
-        panel.addView(selectedAppLabel)
-        panel.addView(pillButton("Choose app") { showAppPicker() })
-        return panel
-    }
-
-    private fun pillButton(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 14f
-        setTextColor(color(Coral.onPrimary))
-        background = rounded(Coral.primary, radius = 28f)
-        minHeight = dp(48)
-        setOnClickListener { action() }
+            15f, Neo.INK, bold = true
+        ).apply { setPadding(0, 0, 0, dp(12)) }
+        addView(selectedAppLabel)
+        addView(neoButton("Choose app", fill = Neo.YELLOW) { showAppPicker() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        })
     }
 
     private fun showAppPicker() {
@@ -916,40 +1108,84 @@ class MainActivity : AppCompatActivity() {
 
     private fun createSlidersPanel(): View {
         val panel = card()
-        fun sliderRow(title: String, key: String, default: Int, max: Int, offset: Int = 0) {
-            val label = text("$title  ${prefs.getInt(key, default)}", 14f, Coral.text, true)
-            panel.addView(label)
+
+        fun sliderRow(
+            title: String,
+            key: String,
+            default: Int,
+            max: Int,
+            offset: Int = 0,
+            fillColor: String = Neo.YELLOW
+        ) {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(2))
+            }
+            val label = text(title, 14f, Neo.INK, bold = true)
+            val initialStored = prefs.getInt(key, default)
+            val valueBadge = text("$initialStored", 12f, Neo.INK, bold = true, tabular = true).apply {
+                background = flatBox(fillColor, strokeDp = 2f, radiusDp = 6f)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+            }
+            header.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            header.addView(valueBadge)
+            panel.addView(header)
+
             val slider = SeekBar(this).apply {
                 this.max = max
-                progress = (prefs.getInt(key, default) - offset).coerceIn(0, max)
-                progressTintList = android.content.res.ColorStateList.valueOf(color(Coral.primary))
-                thumbTintList = android.content.res.ColorStateList.valueOf(color(Coral.primary))
+                progress = (initialStored - offset).coerceIn(0, max)
+                applyNeoSeekBarStyle(this, fillColor)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
                         val stored = value + offset
-                        label.text = "$title  $stored"
+                        valueBadge.text = "$stored"
                         if (fromUser) prefs.edit().putInt(key, stored).apply()
                     }
                     override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {}
                 })
             }
-            panel.addView(slider)
+            panel.addView(
+                slider,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            )
         }
-        sliderRow("Bar height", "PREF_BAR_HEIGHT", 750, 1200, 200)
-        sliderRow("Bar width", "PREF_BAR_WIDTH", 55, 80, 20)
-        sliderRow("Bar opacity (%)", "PREF_BAR_ALPHA", 100, 100)
-        val posLabel = text("Vertical position", 14f, Coral.text, true)
-        panel.addView(posLabel)
+
+        sliderRow("Bar height", "PREF_BAR_HEIGHT", 750, 1200, 200, Neo.YELLOW)
+        sliderRow("Bar width", "PREF_BAR_WIDTH", 55, 80, 20, Neo.BLUE)
+        sliderRow("Bar opacity (%)", "PREF_BAR_ALPHA", 100, 100, 0, Neo.GREEN)
+
+        // Vertical position slider (-500..500)
+        val posHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(2))
+        }
+        val initialPos = prefs.getInt("PREF_BAR_POS", 0)
+        val posBadge = text("$initialPos", 12f, Neo.INK, bold = true, tabular = true).apply {
+            background = flatBox(Neo.PURPLE, strokeDp = 2f, radiusDp = 6f)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        }
+        posHeader.addView(
+            text("Vertical position", 14f, Neo.INK, bold = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        posHeader.addView(posBadge)
+        panel.addView(posHeader)
+
         val pos = SeekBar(this).apply {
             max = 1000
-            progress = (prefs.getInt("PREF_BAR_POS", 0) + 500).coerceIn(0, 1000)
-            progressTintList = android.content.res.ColorStateList.valueOf(color(Coral.primary))
-            thumbTintList = android.content.res.ColorStateList.valueOf(color(Coral.primary))
+            progress = (initialPos + 500).coerceIn(0, 1000)
+            applyNeoSeekBarStyle(this, Neo.PURPLE)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, value: Int, fromUser: Boolean) {
-                    posLabel.text = "Vertical position  ${value - 500}"
-                    if (fromUser) prefs.edit().putInt("PREF_BAR_POS", value - 500).apply()
+                    val stored = value - 500
+                    posBadge.text = "$stored"
+                    if (fromUser) prefs.edit().putInt("PREF_BAR_POS", stored).apply()
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -962,8 +1198,7 @@ class MainActivity : AppCompatActivity() {
     private fun createDragDropPanel(): View {
         dragContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = rounded(Coral.surface, Coral.outline, 20f)
+            setPadding(0, 0, 0, dp(4))
         }
         return dragContainer
     }
@@ -983,16 +1218,31 @@ class MainActivity : AppCompatActivity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(14), dp(14), dp(14))
-                background = rounded(Coral.surfaceHigh, Coral.outline, 16f)
-                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                    setMargins(0, dp(4), 0, dp(4))
-                }
+                setPadding(dp(12), dp(12), dp(14) + dp(3), dp(12) + dp(3))
+                background = neoBox(Neo.SURFACE, shadowDp = 3, radiusDp = 10f)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, dp(4), 0, dp(6)) }
                 tag = index
-                addView(text("⠿", 22f, Coral.primary, true).apply {
-                    setPadding(0, 0, dp(14), 0)
+
+                addView(text("⠿", 22f, Neo.INK, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    background = flatBox(Neo.YELLOW, strokeDp = 2f, radiusDp = 6f)
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(12) }
                 })
-                addView(text(tile.name, 15f, Coral.text, true))
+                addView(
+                    text(tile.name, 15f, Neo.INK, bold = true),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                addView(text("${index + 1}", 11f, Neo.INK, bold = true, tabular = true).apply {
+                    background = flatBox(Neo.PAPER, strokeDp = 1.5f, radiusDp = 6f)
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
+                })
             }
             row.setOnLongClickListener { view ->
                 val data = ClipData(
@@ -1007,10 +1257,12 @@ class MainActivity : AppCompatActivity() {
                 when (event.action) {
                     DragEvent.ACTION_DRAG_STARTED -> true
                     DragEvent.ACTION_DRAG_ENTERED -> {
-                        view.background = rounded(Coral.selected, Coral.primary, 16f); true
+                        view.background = neoBox(Neo.PINK, shadowDp = 3, radiusDp = 10f)
+                        true
                     }
                     DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
-                        view.background = rounded(Coral.surfaceHigh, Coral.outline, 16f); true
+                        view.background = neoBox(Neo.SURFACE, shadowDp = 3, radiusDp = 10f)
+                        true
                     }
                     DragEvent.ACTION_DROP -> {
                         val from = event.clipData.getItemAt(0).text.toString().toIntOrNull()
@@ -1037,14 +1289,34 @@ class MainActivity : AppCompatActivity() {
 
     private fun createBackupRestorePanel(): View {
         val panel = card()
-        panel.addView(text("Create a copy of your settings or restore a previous file.",
-            13f, Coral.muted).apply { setPadding(0, 0, 0, dp(12)) })
-        panel.addView(pillButton("Create backup") {
+        panel.addView(
+            text(
+                "Create a copy of your settings or restore a previous file.",
+                13f,
+                Neo.MUTED
+            ).apply { setPadding(0, 0, 0, dp(14)) }
+        )
+
+        val backupBtn = neoButton("Create backup", fill = Neo.PINK) {
             backupLauncher.launch("pie_backup.json")
-        })
-        panel.addView(pillButton("Restore backup") {
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+
+        val restoreBtn = neoButton("Restore backup", fill = Neo.SURFACE) {
             restoreLauncher.launch(arrayOf("application/json", "*/*"))
-        })
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        panel.addView(backupBtn)
+        panel.addView(restoreBtn)
         return panel
     }
 
@@ -1088,25 +1360,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun createSubscriptionPanel(): View {
-        val panel = card()
-        panel.addView(text("FLOWSPACE PRO", 11f, Coral.primary, true))
-        panel.addView(text("Unlock all features", 21f, Coral.text, true).apply {
-            setPadding(0, dp(8), 0, dp(8))
-        })
-        panel.addView(text(
-            "Manage premium features, themes, and additional action tiles.",
-            13f, Coral.muted
-        ).apply { setPadding(0, 0, 0, dp(12)) })
-        panel.addView(pillButton("Manage subscription") {
-            Toast.makeText(this, "Billing is not connected in this build.", Toast.LENGTH_SHORT).show()
-        })
-        return panel
-    }
-
-    // Material 3 Expressive Developer Profile Card
     private fun createDeveloperProfileCard(): View {
-        val panel = card(20)
+        val panel = card(16)
 
         val profileRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1114,14 +1369,17 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(16))
         }
 
-        // Circular frame with primary accent ring around the profile photo
         val avatarContainer = FrameLayout(this).apply {
             val size = dp(64)
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                marginEnd = dp(16)
+                marginEnd = dp(14)
             }
-            background = rounded(Coral.surfaceHigh, Coral.primary, 32f)
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(color(Neo.YELLOW))
+                setStroke(dpF(3f).toInt(), color(Neo.INK))
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
         }
 
         val avatarImage = ImageView(this).apply {
@@ -1131,13 +1389,9 @@ class MainActivity : AppCompatActivity() {
             )
             scaleType = ImageView.ScaleType.CENTER_CROP
 
-            // Dynamically resolves R.drawable.profile from app/src/main/res/drawable/profile.jpg
             val resId = resources.getIdentifier("profile", "drawable", packageName)
-            if (resId != 0) {
-                setImageResource(resId)
-            }
+            if (resId != 0) setImageResource(resId)
 
-            // Clips the square JPG into a clean circle so the black corners are hidden
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -1151,17 +1405,25 @@ class MainActivity : AppCompatActivity() {
         val infoColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            addView(text("DEVELOPER", 11f, Coral.primary, true))
-            addView(text("Luckybdsh", 20f, Coral.text, true).apply {
-                setPadding(0, dp(2), 0, dp(2))
+            addView(
+                text("DEVELOPER", 10f, Neo.INK, bold = true, letterSpace = 0.08f).apply {
+                    background = flatBox(Neo.YELLOW, strokeDp = 1.5f, radiusDp = 4f)
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                }
+            )
+            addView(text("Luckybdsh", 20f, Neo.INK, bold = true).apply {
+                setPadding(0, dp(4), 0, dp(2))
             })
-            addView(text("Creator of Flowspace & Radial Controls", 12f, Coral.muted))
+            addView(text("Creator of Flowspace & Radial Controls", 12f, Neo.MUTED))
         }
         profileRow.addView(infoColumn)
         panel.addView(profileRow)
 
-        // Button with GitHub text logo (</>) before "GitHub" that opens https://github.com/Luckybdsh
-        val githubButton = pillButton("</>  GitHub") {
+        val githubButton = neoButton("</>  GitHub", fill = Neo.YELLOW) {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Luckybdsh"))
             startActivity(intent)
         }.apply {
